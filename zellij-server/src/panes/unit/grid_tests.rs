@@ -4334,6 +4334,57 @@ fn osc133_p_i_aliases_select_command_and_output_without_prompt() {
     assert_eq!(select_with_click_count(&mut grid, position, 3), "pwd\n/tmp");
 }
 
+fn viewport_top_text(grid: &Grid) -> String {
+    let text: String = grid.viewport[0]
+        .columns
+        .iter()
+        .map(|c| c.character)
+        .collect();
+    text.trim_end().to_string()
+}
+
+#[test]
+fn osc133_next_prompt_skips_input_mark_of_the_current_prompt() {
+    // Prompt zones that open on their first row and close (B, C, D) on their last one.
+    let mut content = String::new();
+    for message in 1..=3 {
+        content.push_str(&format!(
+            "\x1b]133;A\x07msg-{message} first\r\nmsg-{message} last\x1b]133;B\x07\x1b]133;C\x07\x1b]133;D;0\x07\r\n"
+        ));
+        for reply in 0..10 {
+            content.push_str(&format!("reply {message}.{reply}\r\n"));
+        }
+    }
+    let mut grid = create_grid_with_content(&content);
+
+    assert!(grid.scroll_to_previous_prompt());
+    assert!(grid.scroll_to_previous_prompt());
+    assert_eq!(viewport_top_text(&grid), "msg-1 first");
+
+    assert!(grid.scroll_to_next_prompt());
+    assert_eq!(viewport_top_text(&grid), "msg-2 first");
+}
+
+#[test]
+fn osc133_next_prompt_still_stops_at_input_mark_without_prompt_mark() {
+    let mut content = String::new();
+    for command in 1..=3 {
+        content.push_str(&format!("$ \x1b]133;B\x07cmd-{command}\x1b]133;C\x07\r\n"));
+        for output in 0..10 {
+            content.push_str(&format!("out {command}.{output}\r\n"));
+        }
+        content.push_str("\x1b]133;D;0\x07");
+    }
+    let mut grid = create_grid_with_content(&content);
+
+    while viewport_top_text(&grid) != "$ cmd-1" {
+        assert!(grid.scroll_to_previous_prompt());
+    }
+
+    assert!(grid.scroll_to_next_prompt());
+    assert_eq!(viewport_top_text(&grid), "$ cmd-2");
+}
+
 #[test]
 fn osc133_input_marker_survives_ghostty_prompt_clear() {
     let mut grid = create_grid_with_content(

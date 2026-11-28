@@ -4033,22 +4033,49 @@ impl Grid {
         input_candidate
     }
 
+    /// Whether the nearest Prompt/Output/End mark at or above the viewport's top row is a
+    /// Prompt mark, i.e. the viewport starts between a prompt's start and its command output.
+    fn prompt_open_at_viewport_top(&self) -> bool {
+        let first_line = -(self.lines_above.len() as isize);
+        for line in (first_line..=0).rev() {
+            let Some(row) = self.row_at(line) else {
+                continue;
+            };
+            for marker in row.osc133_markers.iter().rev() {
+                match marker.kind {
+                    Osc133MarkerKind::Prompt => return true,
+                    Osc133MarkerKind::Output | Osc133MarkerKind::End(_) => return false,
+                    Osc133MarkerKind::Input => {},
+                }
+            }
+        }
+        false
+    }
+
     fn next_prompt_line_delta(&self) -> Option<usize> {
         if !self.osc133_markers_seen {
             return None;
         }
         let last_line = (self.viewport.len() + self.lines_below.len()) as isize - 1;
+        let mut prompt_open = self.prompt_open_at_viewport_top();
         for line in 1..=last_line {
             let Some(row) = self.row_at(line) else {
                 continue;
             };
             for marker in row.osc133_markers.iter() {
-                match marker.kind {
-                    Osc133MarkerKind::Prompt | Osc133MarkerKind::Input => {
-                        let reachable_delta = (line as usize).min(self.lines_below.len());
-                        return (reachable_delta > 0).then_some(reachable_delta);
+                let is_target = match marker.kind {
+                    Osc133MarkerKind::Prompt => true,
+                    // An Input mark inside a prompt that was already opened (by a Prompt
+                    // mark) belongs to that prompt, like in `previous_prompt_line_delta`.
+                    Osc133MarkerKind::Input => !prompt_open,
+                    Osc133MarkerKind::Output | Osc133MarkerKind::End(_) => {
+                        prompt_open = false;
+                        false
                     },
-                    Osc133MarkerKind::Output | Osc133MarkerKind::End(_) => {},
+                };
+                if is_target {
+                    let reachable_delta = (line as usize).min(self.lines_below.len());
+                    return (reachable_delta > 0).then_some(reachable_delta);
                 }
             }
         }
